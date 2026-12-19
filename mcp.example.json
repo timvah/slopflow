@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "slopflow": {
+      "command": "python3",
+      "args": ["/path/to/slopflow/mcp_server.py"]
+    }
+  }
+}

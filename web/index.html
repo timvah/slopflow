@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>slopflow</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Infinite Matte Charcoal Canvas -->
+  <div id="viewport" class="viewport">
+    <div id="world" class="world">
+      <svg id="connectors" class="connectors"></svg>
+      <div id="nodesLayer" class="nodes-layer"></div>
+    </div>
+  </div>
+
+  <!-- Top-Left Floating Pill: Brand + Board Switcher -->
+  <div class="float-bar float-tl">
+    <span class="brand-dot" aria-hidden="true"></span>
+    <button id="boardBtn" class="pill-trigger" title="Switch board">
+      <span id="boardTitle">Loading…</span>
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
+    </button>
+    <div id="boardMenu" class="popover-menu hidden"></div>
+  </div>
+
+  <!-- Top-Right Floating Pill: Live + Send to Agent + Menu -->
+  <div class="float-bar float-tr">
+    <span id="liveIndicator" class="live-dot" title="Synced with project files"></span>
+    <button id="sendAgentBtn" class="btn-pill btn-pill-primary">
+      Copy for Agent
+      <span id="agentCount" class="count-dot hidden">0</span>
+    </button>
+    <button id="moreBtn" class="btn-icon" title="More">⋯</button>
+    <div id="moreMenu" class="popover-menu popover-right hidden">
+      <button class="menu-item" id="tidyBtn">Tidy layout</button>
+      <button class="menu-item" id="fitMenuBtn">Zoom to fit</button>
+      <button class="menu-item" id="rawTextBtn">View plain text</button>
+      <button class="menu-item" id="connectKitBtn">Copy Connect Kit</button>
+      <button class="menu-item" id="mcpMenuBtn">Copy MCP config</button>
+      <div class="menu-sep"></div>
+      <button class="menu-item" id="newBoardMenuBtn">+ New board</button>
+    </div>
+  </div>
+
+  <!-- Bottom-Center Floating Toolbar -->
+  <div class="float-bar float-bc toolbar">
+    <div class="mode-switch" role="tablist" aria-label="Canvas mode">
+      <button class="mode-btn active" data-mode="flow" title="See models, connections, and next steps">Flow</button>
+      <button class="mode-btn" data-mode="scenes" title="Arrange scene media freely">Scenes</button>
+    </div>
+    <span class="tool-sep"></span>
+    <button class="tool-btn active" data-tool="select" title="Select & drag cards (V)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m4 4 7 16 2.5-6.5L20 11 4 4Z"/></svg>
+    </button>
+    <button class="tool-btn" data-tool="pan" title="Pan canvas (H or Space)">
+      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 11V6a2 2 0 0 0-4 0v4M14 10V4a2 2 0 0 0-4 0v6M10 10.5V6a2 2 0 0 0-4 0v8l-1.5-1.5a2 2 0 0 0-2.8 2.8L7 20.6A4 4 0 0 0 9.8 22H15a5 5 0 0 0 5-5v-6a2 2 0 0 0-2-2Z"/></svg>
+    </button>
+    <button class="tool-btn tool-labeled" data-tool="note" title="Drop a sticky note for the agent (N)">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#f5b942" stroke-width="2"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10l6-6V5a2 2 0 0 0-2-2Z"/><path d="M15 21v-6h6"/></svg>
+      <span>Note</span>
+    </button>
+    <button class="tool-btn tool-labeled" id="addSceneBtn" title="Add a new scene">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M12 8v8M8 12h8"/></svg>
+      <span>Scene</span>
+    </button>
+    <span class="tool-sep"></span>
+    <button class="tool-btn" id="zoomOutBtn" title="Zoom out">−</button>
+    <button class="zoom-readout" id="zoomResetBtn" title="Reset to 100%">100%</button>
+    <button class="tool-btn" id="zoomInBtn" title="Zoom in">+</button>
+    <button class="tool-btn" id="fitBtn" title="Fit all cards">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 8V5a2 2 0 0 1 2-2h3M16 3h3a2 2 0 0 1 2 2v3M21 16v3a2 2 0 0 1-2 2h-3M8 21H5a2 2 0 0 1-2-2v-3"/></svg>
+    </button>
+  </div>
+
+  <!-- Focused Media Lightbox (opens cleanly only when pinning/inspecting an image, video, or audio) -->
+  <div id="lightbox" class="lightbox hidden">
+    <div class="lightbox-card" id="lightboxCard"></div>
+  </div>
+
+  <!-- Subtle Raw Plain-Text Drawer (hidden until requested) -->
+  <aside id="sourceDrawer" class="source-drawer hidden">
+    <div class="drawer-head">
+      <select id="drawerFileSelect"></select>
+      <button id="closeDrawerBtn" class="btn-icon" title="Close">✕</button>
+    </div>
+    <pre id="drawerContent"></pre>
+  </aside>
+
+  <!-- New Board Modal -->
+  <div id="newBoardModal" class="lightbox hidden">
+    <div class="modal-card">
+      <h3>New Board</h3>
+      <form id="newBoardForm">
+        <label>
+          <span>Board name</span>
+          <input id="nbTitle" type="text" placeholder="Coffee Ad — Concept 02" required />
+        </label>
+        <label>
+          <span>Folder name</span>
+          <input id="nbId" type="text" placeholder="coffee-ad" required pattern="[a-zA-Z0-9][a-zA-Z0-9_-]*" />
+        </label>
+        <div class="modal-actions">
+          <button type="button" class="btn-soft" id="cancelNbBtn">Cancel</button>
+          <button type="submit" class="btn-pill btn-pill-primary">Create Board</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div id="toastStack" class="toast-stack"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

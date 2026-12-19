@@ -1,0 +1,25 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+
+# Runtime & transient studio state
+.runs/
+projects/*/.runs/
+projects/*/canvas.json
+projects/.studio_notify.json
+*.tmp
+
+# Local workspace projects (user data & generated media, not part of app repo)
+projects/
+
+# Heavy generated media & caches
+*.mp4
+*.webm
+*.wav
+*.mp3
+
+# OS / editors
+.DS_Store
+*.swp
