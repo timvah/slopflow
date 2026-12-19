@@ -247,24 +247,30 @@ def start_flow_step(
         rc = -1
         proc: subprocess.Popen[str] | None = None
         try:
-            proc = subprocess.Popen(
-                argv,
-                shell=False,
-                cwd=str(pdir),
-                env=run_env,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                start_new_session=True,
-            )
+            popen_kwargs: dict[str, Any] = {
+                "shell": False,
+                "cwd": str(pdir),
+                "env": run_env,
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.STDOUT,
+                "text": True,
+            }
+            if os.name == "nt":
+                popen_kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                popen_kwargs["start_new_session"] = True
+            proc = subprocess.Popen(argv, **popen_kwargs)
             out, _ = proc.communicate(timeout=300)
             rc = proc.returncode
             output_lines.append(out or "")
         except subprocess.TimeoutExpired:
             if proc is not None:
                 try:
-                    os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
-                except ProcessLookupError:
+                    if os.name == "nt":
+                        proc.kill()
+                    else:
+                        os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+                except (OSError, ProcessLookupError):
                     pass
                 try:
                     out, _ = proc.communicate(timeout=5)

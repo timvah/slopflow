@@ -32,5 +32,5 @@ Tools:
 ## Ownership & Trust Rules
 - **Agents own:** `project.yaml` structure, scripts, prompts, `scenes/*`, and media in `assets/`.
 - **GUI owns:** `feedback.json` (visual box pins, waveform range pins, crops/clips under `assets/pins/`) and `canvas.json` (`/layout`).
-- **Shared-write paths:** GUI also edits `project.yaml`/scene files via `/reorder`, `/scene/text`, `/scenes/new`, `/plan/toggle`, and `/flow/update`; MCP `resolve_feedback` writes `feedback.json`. See `SPEC.md` for hybrid `src:`/`script_file:` write routing and POSIX-only advisory `fcntl` locking.
+- **Shared-write paths:** GUI also edits `project.yaml`/scene files via `/reorder`, `/scene/text`, `/scenes/new`, `/plan/toggle`, and `/flow/update`; MCP `resolve_feedback` writes `feedback.json`. See `SPEC.md` for hybrid `src:`/`script_file:` write routing and advisory file locking (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows).
 - **`run:` trust gate:** flow step execution (`Run` / MCP `run_step`) requires per-project trust stored in `~/.config/slopflow/trusted.json` (invalidated whenever `run:` commands change).

@@ -75,7 +75,7 @@ Any adapter/pipeline can emit optional pixel-space inspection guides so the ligh
   - **MCP (`mcp_server.py`)** exposes the same contract over stdio JSON-RPC 2.0 (`list_projects`, `get_board`, `get_feedback`, `update_board`, `attach_asset`, `resolve_feedback`, `run_step`, `notify`). `resolve_feedback` writes to `feedback.json`.
   - **Hybrid `src:` / `script_file:` routing (`/scene/text`):** updating `script` writes to `script_file` (preserving YAML frontmatter if present); all other fields write to the external `src:` YAML file if it exists, otherwise inline in `project.yaml`.
 - **Locking & atomicity:**
-  - Internal writers (`studio.py`, `mcp_server.py`) serialize per-project edits with `fcntl.flock` (**advisory and POSIX-only**; Windows is not currently supported) and commit files atomically via temp file + `fsync` + `os.replace`.
+  - Internal writers (`studio.py`, `mcp_server.py`) serialize per-project edits with **advisory** file locking (`fcntl.flock` on POSIX, `msvcrt.locking` on Windows) and commit files atomically via temp file + `fsync` + `os.replace`.
   - Direct agent edits bypass advisory locks; use atomic rename on write if possible.
 
 ## 4. `run:` Trust Model
