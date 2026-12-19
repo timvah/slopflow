@@ -46,10 +46,22 @@ function toast(msg, level = "info") {
   }, 2400);
 }
 
+function getSessionToken() {
+  return document.querySelector('meta[name="slopflow-token"]')?.content || "";
+}
+
 async function api(url, opts = {}) {
-  const res = await fetch(url, opts);
+  const token = getSessionToken();
+  const headers = { ...(opts.headers || {}) };
+  if (token) headers["X-Slopflow-Token"] = token;
+  const res = await fetch(url, { ...opts, headers });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  if (!res.ok) {
+    const err = new Error(data.error || `HTTP ${res.status}`);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
   return data;
 }
 
@@ -76,6 +88,10 @@ async function init() {
   } catch {
     // ignore
   }
+  if (state.status?.single_project) {
+    $("#overviewBtn")?.classList.add("hidden");
+    $("#newBoardMenuBtn")?.classList.add("hidden");
+  }
   bindUI();
   bindCanvasNavigation();
   await refreshProjects(true);
@@ -92,6 +108,7 @@ async function refreshProjects(selectFirst = false) {
     state.projectId = state.projects[0]?.id || null;
   }
   renderBoardMenu();
+  if (!$("#overviewModal")?.classList.contains("hidden")) renderOverviewGrid();
   if (state.projectId) {
     await loadProject(state.projectId, true);
   }
@@ -110,8 +127,13 @@ async function loadProject(pid, autoFit = false) {
   }
 
   $("#boardTitle").textContent = proj.title;
+  document.title = `${proj.title} — slopflow`;
+  if (proj.parse_warning) {
+    toast(proj.parse_warning, "warn");
+  }
   updateAgentBadge();
   renderBoardMenu();
+  if (!$("#overviewModal")?.classList.contains("hidden")) renderOverviewGrid();
 
   if (autoFit && proj.layout?.viewport && typeof proj.layout.viewport.zoom === "number") {
     state.cam = { ...proj.layout.viewport };
@@ -138,6 +160,7 @@ function connectSSE() {
       const data = await api("/api/projects");
       state.projects = data.projects || [];
       renderBoardMenu();
+  if (!$("#overviewModal")?.classList.contains("hidden")) renderOverviewGrid();
       if (state.projectId && (payload.projects || []).includes(state.projectId)) {
         await loadProject(state.projectId, false);
       }
@@ -560,6 +583,32 @@ function makeFlowNode(step, proj, key, pos) {
         body: JSON.stringify({ step_id: step.id }),
       });
     } catch (err) {
+      if (err.data?.code === "untrusted_project") {
+        const cmd = err.data.command || "(unknown command)";
+        const ok = window.confirm(
+          `Trust project "${state.projectId}" to run flow commands?\n\nFirst command:\n${cmd}\n\nTrust is invalidated if any run: command changes.`
+        );
+        if (ok) {
+          try {
+            await api(`/api/projects/${encodeURIComponent(state.projectId)}/trust`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: "{}",
+            });
+            await api(`/api/projects/${encodeURIComponent(state.projectId)}/flow/run`, {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ step_id: step.id }),
+            });
+            return;
+          } catch (retryErr) {
+            btn.disabled = false;
+            btn.textContent = "▶ Run";
+            toast(retryErr.message, "warn");
+            return;
+          }
+        }
+      }
       btn.disabled = false;
       btn.textContent = "▶ Run";
       toast(err.message, "warn");
@@ -1018,12 +1067,14 @@ function makeStickyNode(pin, key, pos) {
     ? `${fmtTime(pin.start_sec)} – ${fmtTime(pin.end_sec)}`
     : "Note";
 
+  const scope = pin.scope === "template" ? "template" : "instance";
   const el = document.createElement("div");
   el.className = `c-node sticky-card ${isResolved ? "resolved" : ""}`;
   el.innerHTML = `
     <div class="sticky-head">
       <span>${esc(label)}</span>
       <div class="sticky-actions">
+        <button class="scope-pill ${scope === "template" ? "is-template" : ""}" data-act="scope" title="Toggle fix scope: this clip vs. shared template">${scope === "template" ? "template" : "clip"}</button>
         <button class="sticky-icon-btn" data-act="resolve" title="${isResolved ? "Reopen" : "Mark done"}">${isResolved ? "↺" : "✓"}</button>
         <button class="sticky-icon-btn" data-act="del" title="Delete">✕</button>
       </div>
@@ -1059,6 +1110,22 @@ function makeStickyNode(pin, key, pos) {
       state.project = res.project;
       toast("Note updated");
     }
+  });
+
+  $("[data-act='scope']", el).addEventListener("click", async (e) => {
+    e.stopPropagation();
+    const nextScope = scope === "template" ? "instance" : "template";
+    const res = await api(
+      `/api/projects/${encodeURIComponent(state.projectId)}/pins/${encodeURIComponent(pin.id)}`,
+      {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ scope: nextScope }),
+      }
+    );
+    state.project = res.project;
+    toast(nextScope === "template" ? "Marked as template fix" : "Marked as clip fix");
+    renderCanvas();
   });
 
   $("[data-act='resolve']", el).addEventListener("click", async (e) => {
@@ -1731,6 +1798,44 @@ function setTool(tool) {
 // Menus, Source Drawer & Buttons
 // ---------------------------------------------------------------------------
 
+function renderOverviewGrid() {
+  const grid = $("#overviewGrid");
+  const meta = $("#overviewMeta");
+  if (!grid) return;
+  const totalPins = state.projects.reduce((acc, p) => acc + (p.pending_pins || 0), 0);
+  const totalStale = state.projects.reduce((acc, p) => acc + (p.stale_steps || 0), 0);
+  meta.textContent = `${state.projects.length} video${state.projects.length === 1 ? "" : "s"} · ${totalPins} open pin${totalPins === 1 ? "" : "s"}${totalStale ? ` · ${totalStale} stale` : ""}`;
+  grid.innerHTML = state.projects
+    .map((p) => {
+      const dur = p.total_duration_sec > 0 ? `${p.total_duration_sec.toFixed(1)}s` : "";
+      const thumb = p.thumbnail
+        ? `<img class="overview-thumb" src="${esc(p.thumbnail)}" alt="${esc(p.title)}" loading="lazy" />`
+        : `<div class="overview-thumb overview-thumb-empty">${esc(p.aspect || "9:16")}</div>`;
+      return `
+        <button class="overview-tile ${p.id === state.projectId ? "active" : ""}" data-overview-pid="${esc(p.id)}">
+          ${thumb}
+          <div class="overview-tile-body">
+            <div class="overview-tile-title">${esc(p.title)}</div>
+            <div class="overview-tile-path">${esc(p.rel_path || p.id)}</div>
+            <div class="overview-badges">
+              <span class="ov-badge">${p.scene_count || 0} scenes</span>
+              ${dur ? `<span class="ov-badge">${esc(dur)}</span>` : ""}
+              ${p.stale_steps > 0 ? `<span class="ov-badge ov-stale">${p.stale_steps} stale</span>` : ""}
+              ${p.pending_pins > 0 ? `<span class="ov-badge ov-pins">${p.pending_pins} pin${p.pending_pins === 1 ? "" : "s"}</span>` : ""}
+            </div>
+          </div>
+        </button>
+      `;
+    })
+    .join("");
+  $$("[data-overview-pid]", grid).forEach((btn) =>
+    btn.addEventListener("click", () => {
+      $("#overviewModal").classList.add("hidden");
+      loadProject(btn.dataset.overviewPid, true);
+    })
+  );
+}
+
 function renderBoardMenu() {
   const menu = $("#boardMenu");
   menu.innerHTML =
@@ -1808,6 +1913,25 @@ function bindUI() {
   );
 
   $$("[data-tool]").forEach((b) => b.addEventListener("click", () => setTool(b.dataset.tool)));
+
+  $("#overviewBtn")?.addEventListener("click", (e) => {
+    e.stopPropagation();
+    $("#boardMenu").classList.add("hidden");
+    $("#moreMenu").classList.add("hidden");
+    renderOverviewGrid();
+    $("#overviewModal").classList.remove("hidden");
+  });
+  $("#closeOverviewBtn")?.addEventListener("click", () => {
+    $("#overviewModal").classList.add("hidden");
+  });
+  $("#overviewModal")?.addEventListener("click", (e) => {
+    if (e.target.id === "overviewModal") $("#overviewModal").classList.add("hidden");
+  });
+  $("#overviewNewBtn")?.addEventListener("click", () => {
+    $("#overviewModal").classList.add("hidden");
+    $("#newBoardModal").classList.remove("hidden");
+    $("#nbTitle").focus();
+  });
 
   $("#boardBtn").addEventListener("click", (e) => {
     e.stopPropagation();

@@ -1,0 +1,25 @@
+# Example Makefile for a slopflow project.
+# Copy to projects/<id>/Makefile and wire steps in project.yaml:
+#   run: make decompose
+#   run: make audio
+#   run: make render
+
+.PHONY: all decompose audio render clean
+
+all: render
+
+assets/layers/clean_bg.png: assets/source_scene.jpg
+	python3 ../../runners/adapter.example.py decompose --project .
+
+assets/vo.wav: script.md
+	python3 ../../runners/adapter.example.py audio --project .
+
+assets/final.mp4: assets/layers/clean_bg.png assets/vo.wav
+	python3 ../../runners/adapter.example.py render --project .
+
+decompose: assets/layers/clean_bg.png
+audio: assets/vo.wav
+render: assets/final.mp4
+
+clean:
+	rm -f assets/layers/clean_bg.png assets/final.mp4

@@ -1,0 +1,1 @@
+"""slopflow core package."""

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-Zero-dependency stdio MCP server for slopflow.
+Stdio MCP server for slopflow (stdlib JSON-RPC; imports studio.py -> PyYAML, Pillow, numpy).
 
 Register in Antigravity / Claude Code / Codex:
   command: python3
@@ -19,8 +19,10 @@ Tools exposed:
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
+import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -146,29 +148,78 @@ TOOLS = [
 ]
 
 
+def _allowed_asset_roots() -> list[Path]:
+    roots = [ROOT_DIR.resolve(), PROJECTS_DIR.resolve()]
+    extra = os.environ.get("SLOPFLOW_ALLOW_ASSET_DIRS", "").strip()
+    if extra:
+        for raw in extra.split(os.pathsep):
+            raw = raw.strip()
+            if raw:
+                roots.append(Path(raw).expanduser().resolve())
+    return roots
+
+
+def _validate_asset_source(raw_path: str) -> Path:
+    src = Path(raw_path).expanduser().resolve(strict=True)
+    if not src.is_file():
+        raise FileNotFoundError(f"Source file not found or not a regular file: {src}")
+    if any(part.lower() in studio.FORBIDDEN_ASSET_DIR_PARTS for part in src.parts):
+        raise PermissionError(f"Access denied to protected directory in source_path: {src}")
+    allowed_roots = _allowed_asset_roots()
+    if not any(src == root or root in src.parents for root in allowed_roots):
+        raise PermissionError(
+            "source_path is outside allowed roots "
+            "(workspace/projects, or set SLOPFLOW_ALLOW_ASSET_DIRS)"
+        )
+    ext = src.suffix.lower()
+    if ext not in studio.ALLOWED_MEDIA_EXTENSIONS:
+        raise ValueError(f"Disallowed media file extension: {ext or '(none)'}")
+    size = src.stat().st_size
+    if size <= 0 or size > studio.MAX_UPLOAD_BYTES:
+        raise ValueError(f"Source file size out of allowed range (1..{studio.MAX_UPLOAD_BYTES} bytes)")
+    return src
+
+
+def _copy_file_atomic(src: Path, dest: Path) -> None:
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(dir=str(dest.parent), prefix=f".{dest.name}.", suffix=".tmp")
+    tmp_path = Path(tmp_name)
+    try:
+        with os.fdopen(fd, "wb") as dst_f, open(src, "rb") as src_f:
+            shutil.copyfileobj(src_f, dst_f)
+            dst_f.flush()
+            os.fsync(dst_f.fileno())
+        os.replace(str(tmp_path), str(dest))
+    except Exception:
+        tmp_path.unlink(missing_ok=True)
+        raise
+
+
 def _update_board(project_id: str, scene_id: str, patch: dict[str, Any]) -> dict[str, Any]:
     allowed = {"title", "status", "duration_sec", "script", "notes", "prompt", "motion", "script_file"}
     filtered = {k: v for k, v in patch.items() if k in allowed}
-    pdir = PROJECTS_DIR / project_id
+    pdir = studio.safe_project_dir(PROJECTS_DIR, project_id)
+    sid = studio.validate_identifier(scene_id, "scene_id")
     yp = pdir / "project.yaml"
-    manifest = studio.read_yaml_file(yp)
-    try:
-        idx, entry, ref_path = studio._find_scene_entry(manifest, pdir, scene_id)
-        if ref_path and ref_path.exists():
-            rdata = studio.read_yaml_file(ref_path)
-            rdata.update(filtered)
-            studio.write_yaml_atomic(ref_path, rdata)
-        else:
-            entry.update(filtered)
-            manifest["scenes"][idx] = entry
+    with studio.project_lock(pdir):
+        manifest = studio.read_yaml_file(yp)
+        try:
+            idx, entry, ref_path = studio._find_scene_entry(manifest, pdir, sid)
+            if ref_path and ref_path.exists():
+                rdata = studio.read_yaml_file(ref_path)
+                rdata.update(filtered)
+                studio.write_yaml_atomic(ref_path, rdata)
+            else:
+                entry.update(filtered)
+                manifest["scenes"][idx] = entry
+                studio.write_yaml_atomic(yp, manifest)
+            action = "updated"
+        except KeyError:
+            new_scene = {"id": sid, "title": sid, "status": "draft", "assets": {}, **filtered}
+            manifest.setdefault("scenes", []).append(new_scene)
             studio.write_yaml_atomic(yp, manifest)
-        action = "updated"
-    except KeyError:
-        new_scene = {"id": scene_id, "title": scene_id, "status": "draft", "assets": {}, **filtered}
-        manifest.setdefault("scenes", []).append(new_scene)
-        studio.write_yaml_atomic(yp, manifest)
-        action = "created"
-    return {"ok": True, "action": action, "scene_id": scene_id, "updated_fields": sorted(filtered.keys())}
+            action = "created"
+    return {"ok": True, "action": action, "scene_id": sid, "updated_fields": sorted(filtered.keys())}
 
 
 def _handle_tool(name: str, args: dict[str, Any]) -> Any:
@@ -177,27 +228,26 @@ def _handle_tool(name: str, args: dict[str, Any]) -> Any:
 
     if name == "register_project":
         pid = str(args["project_id"]).strip()
-        if not studio.PROJECT_ID_RE.match(pid):
-            raise ValueError("project_id must match [a-zA-Z0-9][a-zA-Z0-9_-]*")
-        pdir = PROJECTS_DIR / pid
+        pdir = studio.safe_project_dir(PROJECTS_DIR, pid)
         overwrite = bool(args.get("overwrite", False))
-        if pdir.exists() and not overwrite:
-            raise FileExistsError(f"Project '{pid}' already exists (pass overwrite=true to replace)")
-        (pdir / "assets" / "pins").mkdir(parents=True, exist_ok=True)
-        manifest = {
-            "schema_version": 1,
-            "id": pid,
-            "title": str(args["title"]).strip() or pid,
-            "aspect": str(args.get("aspect") or "9:16"),
-            "goal": str(args.get("goal") or ""),
-            "plan": args.get("plan") if isinstance(args.get("plan"), list) else [],
-            "flow": args.get("flow") if isinstance(args.get("flow"), list) else [],
-            "scenes": args.get("scenes") if isinstance(args.get("scenes"), list) else [],
-        }
-        studio.write_yaml_atomic(pdir / "project.yaml", manifest)
-        if not (pdir / "feedback.json").exists():
-            studio.write_feedback(pdir, {"project_id": pid, "pins": []})
-        (pdir / "AGENTS.md").write_text(studio.project_agents_md(pid), encoding="utf-8")
+        with studio.project_lock(pdir):
+            if (pdir / "project.yaml").exists() and not overwrite:
+                raise FileExistsError(f"Project '{pid}' already exists (pass overwrite=true to replace)")
+            (pdir / "assets" / "pins").mkdir(parents=True, exist_ok=True)
+            manifest = {
+                "schema_version": 1,
+                "id": pid,
+                "title": str(args["title"]).strip() or pid,
+                "aspect": str(args.get("aspect") or "9:16"),
+                "goal": str(args.get("goal") or ""),
+                "plan": args.get("plan") if isinstance(args.get("plan"), list) else [],
+                "flow": args.get("flow") if isinstance(args.get("flow"), list) else [],
+                "scenes": args.get("scenes") if isinstance(args.get("scenes"), list) else [],
+            }
+            studio.write_yaml_atomic(pdir / "project.yaml", manifest)
+            if not (pdir / "feedback.json").exists():
+                studio.write_feedback(pdir, {"project_id": pid, "pins": []})
+            studio.write_text_atomic(pdir / "AGENTS.md", studio.project_agents_md(pid))
         return {
             "ok": True,
             "project_id": pid,
@@ -206,50 +256,60 @@ def _handle_tool(name: str, args: dict[str, Any]) -> Any:
         }
 
     if name == "get_board":
-        proj = studio.load_project_resolved(PROJECTS_DIR, args["project_id"])
+        pid = str(args["project_id"])
+        studio.safe_project_dir(PROJECTS_DIR, pid)
+        proj = studio.load_project_resolved(PROJECTS_DIR, pid)
         # Keep response compact (omit raw full YAML source blobs)
         proj.pop("sources", None)
         return proj
 
     if name == "get_feedback":
-        pid = args["project_id"]
+        pid = str(args["project_id"])
         include_resolved = bool(args.get("include_resolved", False))
-        pdir = PROJECTS_DIR / pid
+        scope_filter = str(args.get("scope") or "").strip().lower()
+        pdir = studio.safe_project_dir(PROJECTS_DIR, pid)
         fb = studio.read_feedback(pdir)
         pins = fb.get("pins", [])
         if not include_resolved:
             pins = [p for p in pins if p.get("status", "pending") == "pending"]
+        if scope_filter in {"instance", "template"}:
+            pins = [p for p in pins if studio._normalize_pin_scope(p.get("scope")) == scope_filter]
         # Attach absolute paths so multimodal agents can open crops/clips directly
         for p in pins:
+            p["scope"] = studio._normalize_pin_scope(p.get("scope"))
             for k in ("crop_path", "context_path", "clip_path", "asset_path"):
                 rel = p.get(k)
                 if isinstance(rel, str):
-                    p[f"abs_{k}"] = str((pdir / rel).resolve())
+                    try:
+                        p[f"abs_{k}"] = str(studio.safe_resolve(pdir, rel))
+                    except ValueError:
+                        continue
         return {"project_id": pid, "pending_count": len(pins), "pins": pins}
 
     if name == "update_board":
         return _update_board(args["project_id"], args["scene_id"], args.get("patch") or {})
 
     if name == "attach_asset":
-        pid = args["project_id"]
-        sid = args["scene_id"]
-        slot = args["slot"]
-        src = Path(args["source_path"]).expanduser().resolve()
-        if not src.is_file():
-            raise FileNotFoundError(f"Source file not found: {src}")
+        pid = str(args["project_id"])
+        pdir = studio.safe_project_dir(PROJECTS_DIR, pid)
+        sid = studio.validate_identifier(args["scene_id"], "scene_id")
+        slot = str(args["slot"]).strip()
+        if slot not in studio.ALLOWED_SLOTS:
+            raise ValueError(f"Invalid slot: {slot!r}")
+        src = _validate_asset_source(str(args["source_path"]))
         clean = studio.sanitize_filename(src.name)
-        rel_dest = f"assets/{sid}_{slot}_{clean}"
-        dest = studio.safe_resolve(PROJECTS_DIR / pid, rel_dest)
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
+        rel_in_assets = f"{sid}_{slot}_{clean}"
+        rel_dest = f"assets/{rel_in_assets}"
+        dest = studio.safe_resolve(pdir / "assets", rel_in_assets)
+        _copy_file_atomic(src, dest)
         studio.set_scene_asset(PROJECTS_DIR, pid, sid, slot, rel_dest)
         return {"ok": True, "project_id": pid, "scene_id": sid, "slot": slot, "asset_path": rel_dest}
 
     if name == "resolve_feedback":
-        pid = args["project_id"]
-        pin_id = args["pin_id"]
-        pdir = PROJECTS_DIR / pid
-        with studio._WRITE_LOCK:
+        pid = str(args["project_id"])
+        pin_id = studio.validate_identifier(args["pin_id"], "pin_id")
+        pdir = studio.safe_project_dir(PROJECTS_DIR, pid)
+        with studio.project_lock(pdir):
             fb = studio.read_feedback(pdir)
             found = None
             for p in fb.get("pins", []):
@@ -266,20 +326,23 @@ def _handle_tool(name: str, args: dict[str, Any]) -> Any:
         return {"ok": True, "pin": found}
 
     if name == "run_step":
-        return studio.start_flow_step(PROJECTS_DIR, args["project_id"], args["step_id"])
+        return studio.start_flow_step(PROJECTS_DIR, str(args["project_id"]), str(args["step_id"]))
 
     if name == "notify":
+        pid = args.get("project_id")
+        if pid:
+            studio.safe_project_dir(PROJECTS_DIR, str(pid))
         notify_path = PROJECTS_DIR / studio.NOTIFY_FILE
-        notify_path.write_text(
+        studio.write_text_atomic(
+            notify_path,
             json.dumps(
                 {
-                    "project_id": args.get("project_id"),
+                    "project_id": pid,
                     "message": str(args["message"]),
                     "level": str(args.get("level") or "info"),
                     "ts": time.time(),
                 }
             ),
-            encoding="utf-8",
         )
         return {"ok": True}
 

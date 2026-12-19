@@ -5,12 +5,15 @@ You (Antigravity, Codex, or Claude Code) edit plain-text project files; the brow
 
 ## Running
 ```bash
+# Single isolated project on its own free port (recommended)
+python3 studio.py --project ./projects/midnight-alley
+
+# Workspace mode (all projects under ./projects on 4173, or --port 0)
 python3 studio.py
-# Opens on http://127.0.0.1:4173
 ```
 
 ## Connecting via MCP
-Add `mcp_server.py` (stdio JSON-RPC 2.0, zero external dependencies) — see `mcp.example.json`.
+Add `mcp_server.py` (stdio JSON-RPC 2.0; imports `studio.py`, so it requires `PyYAML`, `Pillow`, and `numpy`) — see `mcp.example.json`.
 
 Tools:
 - `list_projects()`
@@ -26,6 +29,8 @@ Tools:
 - **Long-form:** point scenes to external files via `src: scenes/act2.yaml` or scripts via `script_file: scenes/01.md`.
 - Both resolve to the exact same schema inside the GUI and MCP server.
 
-## Ownership Rule
+## Ownership & Trust Rules
 - **Agents own:** `project.yaml` structure, scripts, prompts, `scenes/*`, and media in `assets/`.
-- **GUI owns:** `feedback.json` (visual box pins, waveform range pins, crops/clips under `assets/pins/`), plus light two-way updates for drag-and-drop assets, scene reordering, and `motion.params`.
+- **GUI owns:** `feedback.json` (visual box pins, waveform range pins, crops/clips under `assets/pins/`) and `canvas.json` (`/layout`).
+- **Shared-write paths:** GUI also edits `project.yaml`/scene files via `/reorder`, `/scene/text`, `/scenes/new`, `/plan/toggle`, and `/flow/update`; MCP `resolve_feedback` writes `feedback.json`. See `SPEC.md` for hybrid `src:`/`script_file:` write routing and POSIX-only advisory `fcntl` locking.
+- **`run:` trust gate:** flow step execution (`Run` / MCP `run_step`) requires per-project trust stored in `~/.config/slopflow/trusted.json` (invalidated whenever `run:` commands change).

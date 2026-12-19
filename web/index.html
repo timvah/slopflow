@@ -18,6 +18,9 @@
   <!-- Top-Left Floating Pill: Brand + Board Switcher -->
   <div class="float-bar float-tl">
     <span class="brand-dot" aria-hidden="true"></span>
+    <button id="overviewBtn" class="btn-icon" title="All videos overview">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>
+    </button>
     <button id="boardBtn" class="pill-trigger" title="Switch board">
       <span id="boardTitle">Loading…</span>
       <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="m6 9 6 6 6-6"/></svg>
@@ -106,6 +109,23 @@
           <button type="submit" class="btn-pill btn-pill-primary">Create Board</button>
         </div>
       </form>
+    </div>
+  </div>
+
+  <!-- Overview Grid Modal (Multi-Video Home) -->
+  <div id="overviewModal" class="lightbox hidden">
+    <div class="overview-card">
+      <div class="overview-head">
+        <div>
+          <h3>Workspace Overview</h3>
+          <span id="overviewMeta" class="overview-meta"></span>
+        </div>
+        <div class="overview-actions">
+          <button id="overviewNewBtn" class="btn-soft">+ New board</button>
+          <button id="closeOverviewBtn" class="btn-icon" title="Close">✕</button>
+        </div>
+      </div>
+      <div id="overviewGrid" class="overview-grid"></div>
     </div>
   </div>
 

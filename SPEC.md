@@ -67,8 +67,19 @@ Any adapter/pipeline can emit optional pixel-space inspection guides so the ligh
 }
 ```
 
-## 3. Ownership & Feedback (`feedback.json`)
+## 3. Ownership, Locking & Hybrid Write Rules
 
-- **Agents & runners** own `project.yaml`, `scenes/*`, `assets/*` (except `assets/pins/`), and `.runs/*`.
-- **GUI** owns `feedback.json` (box pins with cropped PNGs, waveform range pins with trimmed WAVs, sticky notes) and `canvas.json` (dragged node positions & camera viewport).
-- **MCP (`mcp_server.py`)** exposes the exact same contract over stdio JSON-RPC 2.0: `list_projects`, `get_board`, `get_feedback`, `update_board`, `attach_asset`, `resolve_feedback`, `run_step`, `notify`.
+- **Shared-write contract:**
+  - **Agents & runners** own `project.yaml` structure, `scenes/*`, `assets/*` (except `assets/pins/`), and `.runs/*`.
+  - **GUI** owns `feedback.json` (box/range/note pins) and `canvas.json` (node positions & camera viewport via `/layout`), and also performs light **shared writes** into `project.yaml` / scene files via `/reorder`, `/scene/text`, `/scenes/new`, `/plan/toggle`, and `/flow/update`.
+  - **MCP (`mcp_server.py`)** exposes the same contract over stdio JSON-RPC 2.0 (`list_projects`, `get_board`, `get_feedback`, `update_board`, `attach_asset`, `resolve_feedback`, `run_step`, `notify`). `resolve_feedback` writes to `feedback.json`.
+  - **Hybrid `src:` / `script_file:` routing (`/scene/text`):** updating `script` writes to `script_file` (preserving YAML frontmatter if present); all other fields write to the external `src:` YAML file if it exists, otherwise inline in `project.yaml`.
+- **Locking & atomicity:**
+  - Internal writers (`studio.py`, `mcp_server.py`) serialize per-project edits with `fcntl.flock` (**advisory and POSIX-only**; Windows is not currently supported) and commit files atomically via temp file + `fsync` + `os.replace`.
+  - Direct agent edits bypass advisory locks; use atomic rename on write if possible.
+
+## 4. `run:` Trust Model
+
+- Commands in `flow[].run` are executed with `shell=False` and per-token `{project_dir}` / `{root_dir}` / `{ffmpeg}` substitution (plus rejection of `$(`, backticks, disallowed shell operators, and dangerous env vars). This prevents shell metacharacter injection, **not** arbitrary executable invocation.
+- Executing a flow step (via GUI `Run` or MCP `run_step`) requires **per-project trust**, stored outside the project directory in `~/.config/slopflow/trusted.json` (or `$XDG_CONFIG_HOME/slopflow/trusted.json`, overridable via `SLOPFLOW_TRUST_FILE`).
+- Trust is bound to the resolved project path **and** a SHA-256 hash of all `flow[].run` definitions. If a project is cloned to a new path or any `run:` command changes, trust is invalidated and must be re-approved.

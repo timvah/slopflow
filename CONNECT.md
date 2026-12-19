@@ -28,7 +28,7 @@ Available tools:
 - `attach_asset(project_id, scene_id, slot, source_path)`
 - `get_feedback(project_id, include_resolved=false)` — returns pending pins + **absolute paths** to cropped PNGs & trimmed WAV clips
 - `resolve_feedback(project_id, pin_id, resolution_note)`
-- `run_step(project_id, step_id)` — runs a flow step's `run:` command in the background
+- `run_step(project_id, step_id)` — runs a flow step's `run:` command in the background (requires per-project trust approved once in the GUI; invalidated if `run:` commands change)
 - `notify(project_id, message, level)` — pops a toast in the open browser
 
 ## 2. Refactor this repo into atomic CLI steps (light touch)
